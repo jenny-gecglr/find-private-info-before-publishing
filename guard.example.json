@@ -1,0 +1,8 @@
+{
+  "names": ["Your Name", "your-handle"],
+  "blocklist": ["a word that must never appear"],
+  "allowed": ["github.com/your-handle"],
+  "forbid_characters": "",
+  "require_skill": true,
+  "require_license": true
+}
