@@ -1,6 +1,6 @@
-# skill-publish-guard
+# find-private-info-before-publishing
 
-![skill-publish-guard](assets/banner.jpg)
+![find-private-info-before-publishing](assets/banner.jpg)
 
 **Find the private things in your Claude Code skill before the internet does.**
 
@@ -83,8 +83,8 @@ flowchart LR
 ## Quick start
 
 ```bash
-git clone https://github.com/jenny-gecglr/skill-publish-guard
-cd skill-publish-guard
+git clone https://github.com/jenny-gecglr/find-private-info-before-publishing
+cd find-private-info-before-publishing
 python scripts/guard.py . --config guard.repo.json
 ```
 
@@ -133,7 +133,7 @@ Exit codes: `0` clean, `1` findings, `2` the check could not run (bad config, un
 
 ## Use it as a Claude Code skill
 
-Copy the folder to `~/.claude/skills/skill-publish-guard`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader and waits for your yes. See [SKILL.md](SKILL.md).
+Copy the folder to `~/.claude/skills/find-private-info-before-publishing`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader and waits for your yes. See [SKILL.md](SKILL.md).
 
 ## What makes it different
 
@@ -146,7 +146,7 @@ Copy the folder to `~/.claude/skills/skill-publish-guard`, then say: *"publish m
 
 ## How it compares
 
-| | Secret scanners | A model reading your files | skill-publish-guard |
+| | Secret scanners | A model reading your files | find-private-info-before-publishing |
 |---|---|---|---|
 | Finds keys | yes, usually many more formats | sometimes | common formats |
 | Finds your name, clients, paths | needs custom rules | sometimes | yes, from your config |

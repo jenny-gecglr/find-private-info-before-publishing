@@ -327,10 +327,10 @@ def test_10_instructions():
         print("SKIPPED: README.md or SKILL.md is not next to scripts/")
         return
     readme, skill = readme.read_text(encoding="utf-8"), skill.read_text(encoding="utf-8")
-    expect("10 clone address", "git clone https://github.com/jenny-gecglr/skill-publish-guard" in readme)
+    expect("10 clone address", "git clone https://github.com/jenny-gecglr/find-private-info-before-publishing" in readme)
     commands = [line for line in skill.split("\n") if "guard.py" in line]
     expect("10 SKILL.md uses the installed path",
-           commands and all("~/.claude/skills/skill-publish-guard/scripts/guard.py" in c for c in commands), commands)
+           commands and all("~/.claude/skills/find-private-info-before-publishing/scripts/guard.py" in c for c in commands), commands)
     expect("10 no optional-flag brackets in commands", not any(re.search(r"\[--", c) for c in commands))
     block = readme.split("```mermaid")[1].split("```")[0]
     expect("12 the script decision is not drawn as a human gate",
