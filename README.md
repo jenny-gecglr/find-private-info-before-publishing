@@ -4,6 +4,8 @@
 
 **Find the private things in your Claude Code skill before the internet does.**
 
+*Python CLI and Claude Code skill*
+
 ![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
 ![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-blueviolet)
 ![Python: standard library only](https://img.shields.io/badge/python-standard%20library%20only-informational)
