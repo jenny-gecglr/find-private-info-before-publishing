@@ -1,18 +1,12 @@
 # find-private-info-before-publishing
 
-![find-private-info-before-publishing](assets/banner.jpg)
+<img src="assets/banner.jpg" alt="find-private-info-before-publishing" width="770">
 
 **Find the private things in your Claude Code skill before the internet does.**
 
 *Python CLI and Claude Code skill*
 
-![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
-![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-blueviolet)
-![Python: standard library only](https://img.shields.io/badge/python-standard%20library%20only-informational)
-
-## See it in ten seconds
-
-A small skill with the usual mistakes (real output). Every name, path, email address and key in this repository's examples and tests is invented for demonstration.
+One Python script reads a skill folder and reports home paths, email addresses, secrets, image metadata, broken links and lost rules, without changing a file. Here it is on a small skill with the usual mistakes (real output). Every name, path, email address and key in this repository's examples and tests is invented for demonstration.
 
 ```text
 $ python scripts/guard.py my-skill
@@ -26,6 +20,47 @@ DO NOT PUBLISH: 6 finding(s)
 ```
 
 This repository passes its own check with [guard.repo.json](guard.repo.json), which allows exactly the two made-up values above.
+
+**Needs:** Python 3 (standard library only). git only for `--history` and for listing the files of a repository.
+
+![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)
+![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-blueviolet)
+![Python: standard library only](https://img.shields.io/badge/python-standard%20library%20only-informational)
+
+## Try it
+
+```bash
+git clone https://github.com/jenny-gecglr/find-private-info-before-publishing
+cd find-private-info-before-publishing
+python scripts/guard.py . --config guard.repo.json
+```
+
+```text
+[note] git  earlier commits were not scanned, add --history before publishing
+CLEAN: safe to show to the person who decides
+```
+
+That checks this repository and ends with `CLEAN`. Then point it at your own folder:
+
+```bash
+python scripts/guard.py path/to/your-skill
+```
+
+To add your own words, copy [guard.example.json](guard.example.json) to a place outside the folder you publish (your blocklist is private too), edit it, and run:
+
+```bash
+python scripts/guard.py path/to/your-skill --config path/to/guard.json
+```
+
+If the folder is its own git repository, scan its history as well:
+
+```bash
+python scripts/guard.py path/to/your-skill --config path/to/guard.json --history
+```
+
+## Use it as a Claude Code skill
+
+Copy the folder to `~/.claude/skills/find-private-info-before-publishing`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader and waits for your yes. See [SKILL.md](SKILL.md).
 
 ## Why this exists
 
@@ -82,32 +117,6 @@ flowchart LR
 | Images | recognised by content: EXIF, XMP, comments and other metadata, data after the end of the image, damaged files, size |
 | Unreadable files | PDF, zip, Office, other binaries, links, submodules and non UTF-8 text are findings, not silent passes |
 
-## Quick start
-
-```bash
-git clone https://github.com/jenny-gecglr/find-private-info-before-publishing
-cd find-private-info-before-publishing
-python scripts/guard.py . --config guard.repo.json
-```
-
-That checks this repository and ends with `CLEAN`. Then point it at your own folder:
-
-```bash
-python scripts/guard.py path/to/your-skill
-```
-
-To add your own words, copy [guard.example.json](guard.example.json) to a place outside the folder you publish (your blocklist is private too), edit it, and run:
-
-```bash
-python scripts/guard.py path/to/your-skill --config path/to/guard.json
-```
-
-If the folder is its own git repository, scan its history as well:
-
-```bash
-python scripts/guard.py path/to/your-skill --config path/to/guard.json --history
-```
-
 ## Options
 
 | Flag | What it does |
@@ -132,10 +141,6 @@ python scripts/guard.py path/to/your-skill --config path/to/guard.json --history
 | `ignore` | file patterns you have checked by hand, such as `docs/*.pdf`; they are not read at all, and the report says how many were skipped |
 
 Exit codes: `0` clean, `1` findings, `2` the check could not run (bad config, unreadable input, `--history` without a repository at that folder).
-
-## Use it as a Claude Code skill
-
-Copy the folder to `~/.claude/skills/find-private-info-before-publishing`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader and waits for your yes. See [SKILL.md](SKILL.md).
 
 ## What makes it different
 
