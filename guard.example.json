@@ -2,6 +2,7 @@
   "names": ["Your Name", "your-handle"],
   "blocklist": ["a word that must never appear"],
   "allowed": ["github.com/your-handle"],
+  "allowed_in": {"README.md": ["an exact string that only this file may contain"]},
   "forbid_characters": "",
   "require_skill": true,
   "require_license": true

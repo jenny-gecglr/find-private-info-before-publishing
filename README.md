@@ -60,7 +60,7 @@ python scripts/guard.py path/to/your-skill --config path/to/guard.json --history
 
 ## Use it as a Claude Code skill
 
-Copy the folder to `~/.claude/skills/find-private-info-before-publishing`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader and waits for your yes. See [SKILL.md](SKILL.md).
+Copy the folder to `~/.claude/skills/find-private-info-before-publishing`, then say: *"publish my weekly-report skill"*. The assistant copies it, generalises it, runs the guard, asks a second reader, shows you a summary and waits for your yes. After publishing it opens the page as a visitor. See [SKILL.md](SKILL.md).
 
 ## Why this exists
 
@@ -71,25 +71,53 @@ A skill you write for yourself is full of you: your folder paths, your email add
 ```mermaid
 %%{init: {"theme":"base","themeVariables":{"fontFamily":"Georgia, serif","primaryColor":"#1F3026","primaryTextColor":"#C7B3A3","primaryBorderColor":"#8F8E66","lineColor":"#8F8E66","edgeLabelBackground":"#1F3026","tertiaryTextColor":"#C7B3A3"}}}%%
 flowchart TD
-    A["A copy of your skill"] --> B["guard.py reads the files"]
-    B --> C{"Any finding?"}
-    C -- "yes" --> F["Fix the copy"]
-    F --> B
-    C -- "no" --> R["A second reader checks meaning"]
-    R --> H{"Do you say yes?"}
-    H -- "no" --> F
-    H -- "yes" --> P["Publish, then look at the page as a visitor"]
+    subgraph S1["1. Prepare: a new release or every update"]
+        A["Read the original again,<br/>work on a copy of your skill"] --> A2["Give it a plain name,<br/>clear every old name"]
+        A2 --> G["Generalise: placeholders for names and paths,<br/>keep rules and numbers"]
+        G --> L["Add a licence, a setup check<br/>and only claims the skill supports"]
+    end
+    subgraph S2["2. Check"]
+        K["Write config and blocklist<br/>outside the folder.<br/>Playbook or profile README: switch SKILL.md off,<br/>markers search every text file"] --> M["If there is a private original:<br/>write markers from it"]
+        M --> B["guard.py reads the files, twice"]
+        B --> C{"Any finding?"}
+        C -- "yes: fix the copy" --> B
+        C -- "false alarm" --> W{"Do you approve<br/>an exception for one file?"}
+        W -- "yes: add the exception" --> B
+        W -- "no: fix the copy" --> B
+    end
+    subgraph S3["3. Read"]
+        R["A second reader, two rounds at most:<br/>anything private, also in the images?<br/>any unsupported claims?<br/>still the same job as the original?"] --> Q{"Any problem?"}
+        Q -- "after two rounds" --> X["Stop and ask you"]
+    end
+    subgraph S4["4. Check the history"]
+        I["Commit with a noreply address"] --> GH["guard.py --history reads<br/>every commit"]
+        GH --> CH{"Any finding?"}
+        CH -- "yes" --> Y["Stop and ask you: a clean start<br/>if nothing was pushed,<br/>revoke a key that was"]
+    end
+    subgraph S5["5. Decide and publish"]
+        U["Summary: name, visibility, files,<br/>what changed, results.<br/>Shown only after every check"] --> H{"Do you say yes?"}
+        H -- "yes" --> P["Publish"]
+        P --> V["Look at the page as a visitor, signed out:<br/>text, visibility, diagrams, release, fresh clone"]
+    end
+    L --> K
+    C -- "no" --> R
+    Q -- "yes: fix the copy" --> B
+    Q -- "no" --> I
+    CH -- "no" --> U
+    H -- "no: fix the copy" --> B
+    V -- "something is wrong: fix the copy" --> B
     classDef cBase fill:#1F3026,stroke:#8F8E66,color:#C7B3A3,stroke-width:1.5px
     classDef cGate fill:#582377,stroke:#A3787B,color:#E6D9CC,stroke-width:1.5px
     classDef cTool fill:#C7B3A3,stroke:#8F8E66,color:#1D0C15,stroke-width:1.5px
     classDef cOut fill:#77732C,stroke:#C7B3A3,color:#F2E8DD,stroke-width:1.5px
-    class A,F,R cBase
-    class B,C cTool
-    class H cGate
-    class P cOut
+    class A,A2,G,L,K,M,I,R,U,X,Y cBase
+    class B,C,GH,CH cTool
+    class W,H cGate
+    class Q cBase
+    class P,V cOut
 ```
 
-The light shapes are the script, the purple diamond is your decision.
+The light shapes are the script, the purple diamonds are your decisions. Every update takes the same way as the first release, and the assistant does not ask for a yes before the checks are finished. Creating a repository, changing its visibility or renaming it needs your yes too.
 
 ## What it checks
 
@@ -101,11 +129,14 @@ flowchart LR
     G --> S["structure<br/>frontmatter, licence, links, fences"]
     G --> K["rules kept<br/>markers and numbers of the original"]
     G --> H["history<br/>every object git would publish"]
+    G --> U["unreadable files<br/>PDF, zip, binaries, links: reported"]
+    E["exceptions you approve<br/>everywhere or in one file"] --> G
     classDef cBase fill:#1F3026,stroke:#8F8E66,color:#C7B3A3,stroke-width:1.5px
     classDef cGate fill:#582377,stroke:#A3787B,color:#E6D9CC,stroke-width:1.5px
     classDef cTool fill:#C7B3A3,stroke:#8F8E66,color:#1D0C15,stroke-width:1.5px
     classDef cOut fill:#77732C,stroke:#C7B3A3,color:#F2E8DD,stroke-width:1.5px
-    class P,I,S,K,H cBase
+    class P,I,S,K,H,U cBase
+    class E cGate
     class G cTool
 ```
 
@@ -122,8 +153,8 @@ flowchart LR
 | Flag | What it does |
 |---|---|
 | `--config FILE` | your words and switches, see below |
-| `--markers FILE` | one regular expression per line, each must be found in `SKILL.md` |
-| `--original FILE` | the private `SKILL.md`; numbers missing from the copy are listed as a note |
+| `--markers FILE` | one regular expression per line, each must be found in `SKILL.md`, or in any text file when `require_skill` is `false` |
+| `--original FILE` | the private `SKILL.md` (or guide); numbers missing from the copy are listed as a note |
 | `--history` | scan every commit, tag, branch name, file name and file version in the repository |
 | `--runs N` | repeat the scan and require the same result (default 2) |
 | `--json` | machine readable report |
@@ -132,7 +163,8 @@ flowchart LR
 |---|---|
 | `names` | your name and handles, matched as whole words; `_`, `-` and `.` separate words |
 | `blocklist` | clients, employers, code names; **never printed** in the report |
-| `allowed` | exact strings you decided to publish; only a match that lies inside one of them is skipped |
+| `allowed` | exact strings you decided to publish; only a match that lies inside one of them is skipped. An unfinished placeholder in Markdown can be allowed the same way |
+| `allowed_in` | the same for one file only: `{"docs/setup.md": ["exact string"]}`. The other files are still checked for that string, and so is the file's own name; `--history` checks every name the same content ever had |
 | `forbid_characters` | letters that must not appear, for example those of your own language in an English release |
 | `require_skill` | `false` for a repository without `SKILL.md` |
 | `require_readme` | `false` if there is no `README.md` |
@@ -142,6 +174,14 @@ flowchart LR
 
 Exit codes: `0` clean, `1` findings, `2` the check could not run (bad config, unreadable input, `--history` without a repository at that folder).
 
+### Not a skill?
+
+| Repository | Config |
+|---|---|
+| Skill | the defaults |
+| Playbook or guide without `SKILL.md` | `"require_skill": false`; markers are looked up in every text file |
+| Profile README | `"require_skill": false, "require_license": false` |
+
 ## What makes it different
 
 - **Rules kept, not only secrets removed.** Making a skill generic often deletes the parts that made it good. Markers and the number comparison report what got lost.
@@ -149,6 +189,7 @@ Exit codes: `0` clean, `1` findings, `2` the check could not run (bad config, un
 - **The report does not repeat what it hides.** A detected secret and a blocklisted word are left out of every line, file names included.
 - **No model in the check.** The same folder gives the same answer every time.
 - **No dependencies.** Image metadata is read with the standard library.
+- **Exceptions stay small.** A false alarm is silenced as an exact string, in one file if you like, and only after you approve it. Everything else on that line is still checked.
 - **A person decides.** A clean result means "safe to show", never "publish now".
 
 ## How it compares
@@ -187,7 +228,7 @@ It builds temporary skills and repositories, plants sample problems and expects 
 
 **Why did it flag an example path?** Use `YOU` or `username` as the folder name; those placeholders are accepted.
 
-**It flags a public support address.** Every real address is reported. Add it to `allowed` if you mean to publish it.
+**It flags a public support address.** Every real address is reported. Add it to `allowed` if you mean to publish it, or to `allowed_in` if only one file may show it.
 
 ## Limitations
 

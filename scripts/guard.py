@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import bisect
+import copy
 import json
 import os
 import re
@@ -32,6 +33,7 @@ DEFAULT_CONFIG = {
     "blocklist": [],
     "names": [],
     "allowed": [],
+    "allowed_in": {},
     "forbid_characters": "",
     "require_license": True,
     "require_skill": True,
@@ -124,6 +126,7 @@ UNFINISHED = re.compile(
     r"^[ \t]*(?:(?:[-*+>]|#+|\d+\.)[ \t]+)?(?:\[ \][ \t]*)?(?:TODO|FIXME|XXX)(?=[ \t]*(?:$|[:(\[]|-[ \t]))|"
     r"(?<![\w-])(?:TODO|FIXME|XXX)[ \t]*:|\[(?:TODO|FIXME|XXX)\b|<!--[ \t]*(?:TODO|FIXME)|"
     r"\|[ \t]*(?:TODO|FIXME|XXX)[ \t]*(?=\|)|\b[Ll]orem ipsum\b")
+UNFINISHED_WORD = re.compile(r"TODO|FIXME|XXX|[Ll]orem ipsum")
 MD_TARGET = re.compile(r"\]\([ \t]*(<[^<>\n]*>|[^)\s<>\[\]]+)(?:[ \t]+\"[^\"\n]*\")?[ \t]*\)")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
 
@@ -141,6 +144,30 @@ def fold(text):
     return "".join(out)
 
 
+def file_key(name):
+    """One spelling for a path relative to the folder: ./docs\\a.md and docs/a.md are the same file."""
+    return nfc(PurePosixPath(name.replace("\\", "/")).as_posix())
+
+
+def allowed_spans(line, rules):
+    return [match.span(1) for pattern in rules.allowed for match in pattern.finditer(line)]
+
+
+def permitted_in(line, rules):
+    """A test for this line: does start..end lie inside one allowed string?"""
+    allowed = allowed_spans(line, rules)
+    starts, reach = [], []
+    for first, last in sorted(allowed):
+        starts.append(first)
+        reach.append(max(last, reach[-1] if reach else 0))
+
+    def permitted(start, end):
+        index = bisect.bisect_right(starts, start)
+        return bool(index) and reach[index - 1] >= end
+
+    return permitted
+
+
 class Rules:
     """The config, compiled once. `secrets` remembers every value that must never be printed."""
 
@@ -153,10 +180,24 @@ class Rules:
         self.names = [(word, whole(word)) for word in config["names"]]
         self.blocked = [(whole(word), fold(nfc(word))) for word in config["blocklist"]]
         # JSON and code write one backslash as two, so any run of backslashes matches.
-        self.allowed = [re.compile("(?=(%s))" % r"\\+".join(re.escape(p) for p in re.split(r"\\+", nfc(a))))
-                        for a in config["allowed"]]
+        def exact(text):
+            return re.compile("(?=(%s))" % r"\\+".join(re.escape(p) for p in re.split(r"\\+", nfc(text))))
+
+        self.allowed = [exact(a) for a in config["allowed"]]
+        self.allowed_in = {}
+        for name, texts in config["allowed_in"].items():
+            self.allowed_in.setdefault(file_key(name), []).extend(exact(a) for a in texts)
         self.forbidden = set(nfc(config["forbid_characters"]))
         self.secrets = set()
+
+    def for_file(self, name):
+        """The same rules plus the exceptions of this one file. `secrets` stays shared."""
+        extra = self.allowed_in.get(file_key(name))
+        if not extra:
+            return self
+        rules = copy.copy(self)
+        rules.allowed = self.allowed + extra
+        return rules
 
 
 class Spans:
@@ -277,17 +318,7 @@ def detect(line, rules, code=False):
         for match in pattern.finditer(low):
             blocked.append((match.start(), match.end(), number))
     covered += [(s, e) for s, e, _ in blocked]
-    allowed = [match.span(1) for pattern in rules.allowed for match in pattern.finditer(line)] if rules.allowed else []
-
-    starts, reach = [], []
-    for first, last in sorted(allowed):
-        starts.append(first)
-        reach.append(max(last, reach[-1] if reach else 0))
-
-    def permitted(start, end):
-        index = bisect.bisect_right(starts, start)
-        return bool(index) and reach[index - 1] >= end
-
+    permitted = permitted_in(line, rules)
     hidden = Spans(covered)
 
     messages = []
@@ -570,7 +601,7 @@ def check_files(root, rules, listing):
         for message in line_messages(rel, rules):
             yield finding("privacy", rel, "in a file name, " + message)
         data = path.read_bytes()
-        for check, number, message in scan_content(data, rel, rules):
+        for check, number, message in scan_content(data, rel, rules.for_file(rel)):
             yield finding(check, "%s:%d" % (rel, number) if number else rel, message)
         if image_reader(data) and len(data) > limit * 1024 * 1024:
             yield finding("images", rel, "larger than %s MB" % limit)
@@ -578,6 +609,10 @@ def check_files(root, rules, listing):
         yield finding("structure", ".", "there is no file to scan")
     if ignored:
         yield finding("note", "config", "%d file(s) skipped because of 'ignore'" % ignored)
+    present = {file_key(rel) for rel, _ in files}
+    for name in rules.allowed_in:
+        if name not in present:
+            yield finding("note", "config", "'allowed_in' names a file that is not in the folder now: " + name)
 
 
 def without_inline_code(line):
@@ -619,7 +654,15 @@ def link_problem(root, page, target):
     return "broken relative link: " + target[:120]
 
 
-def check_markdown(root, rel, path):
+def unfinished(line, rules):
+    """True for a placeholder outside inline code and outside the allowed strings."""
+    spans = [(s, e) for s, e in allowed_spans(line, rules) if UNFINISHED_WORD.search(line[s:e])]
+    if spans:
+        line = replace_spans(line, 0, len(line), Spans(spans))
+    return bool(UNFINISHED.search(without_inline_code(line)))
+
+
+def check_markdown(root, rel, path, rules):
     text = path.read_bytes().decode("utf-8-sig", errors="replace")
     fence = None
     for number, line in enumerate(re.split(r"\r\n|\r|\n", text), 1):
@@ -633,7 +676,7 @@ def check_markdown(root, rel, path):
             fence = mark.group(1)
             continue
         visible = without_inline_code(line)
-        if UNFINISHED.search(visible):
+        if unfinished(line, rules):
             yield finding("structure", where, "unfinished placeholder")
         for target in MD_TARGET.findall(visible):
             message = link_problem(root, path, target)
@@ -671,7 +714,7 @@ def check_structure(root, rules, listing):
         yield finding("structure", "LICENSE", "missing, nobody may legally reuse the repository without one")
     for rel, path in listing[0]:
         if path.suffix.lower() == ".md":
-            yield from check_markdown(root, rel, path)
+            yield from check_markdown(root, rel, path, rules.for_file(rel))
 
 
 def read_input(path, what):
@@ -697,10 +740,27 @@ def numbers(text, rules):
     return found
 
 
-def check_rules_kept(root, rules, markers, original):
+def copy_text(root, rules, listing, inputs):
+    """Where a rule may live: SKILL.md, or every text file when the repository is not a skill."""
+    if rules.config["require_skill"]:
+        skill = root / "SKILL.md"
+        return skill.read_bytes().decode("utf-8-sig", errors="replace") if skill.is_file() else ""
+    # The markers file and the original must not prove themselves.
+    skip = {Path(path).resolve() for path in inputs if path}
+    parts = []
+    for _, path in listing[0]:
+        data = path.read_bytes()
+        if path.resolve() in skip or image_reader(data):
+            continue
+        text = data.decode("utf-16" if data[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+        if "\x00" not in text:
+            parts.append(text)
+    return "\n".join(parts)
+
+
+def check_rules_kept(root, rules, listing, markers, original):
     """A generalised copy must not lose the rules of the original."""
-    skill = root / "SKILL.md"
-    text = skill.read_bytes().decode("utf-8-sig", errors="replace") if skill.is_file() else ""
+    text = copy_text(root, rules, listing, (markers, original)) if markers or original else ""
     if markers:
         for number, line in enumerate(read_input(markers, "markers").splitlines(), 1):
             pattern = line.strip()
@@ -717,7 +777,8 @@ def check_rules_kept(root, rules, markers, original):
         lost = sorted(numbers(read_input(original, "original"), rules) - numbers(text, rules),
                       key=lambda value: (float(value.replace(",", ".")), value))
         if lost:
-            yield finding("note", "SKILL.md", "numbers in the original that the copy does not have: " + ", ".join(lost))
+            where = "SKILL.md" if rules.config["require_skill"] else "all text files"
+            yield finding("note", where, "numbers in the original that the copy does not have: " + ", ".join(lost))
 
 
 # ---------------------------------------------------------------- history
@@ -733,6 +794,28 @@ def git_objects(root, ids):
         size = int(header[2])
         yield header[0], header[1], output[end + 1:end + 1 + size]
         position = end + size + 2
+
+
+def paths_in_history(root, trees, roots, listed):
+    """Every path each blob ever had: equal content is one object, whatever the files are called."""
+    paths, seen, todo = {}, set(), [(tree, "") for tree in roots]
+    while todo:
+        tree, prefix = todo.pop()
+        if (tree, prefix) in seen:
+            continue
+        seen.add((tree, prefix))
+        for folder, name, child in trees.get(tree, ()):
+            if folder:
+                todo.append((child, prefix + name + "/"))
+            else:
+                paths.setdefault(child, set()).add(prefix + name)
+    for entry in git(root, "ls-files", "-s", "-z").decode("utf-8", "replace").split("\0"):
+        head, _, path = entry.partition("\t")
+        if path:
+            paths.setdefault(head.split(" ")[1], set()).add(path)
+    for oid, path in listed.items():
+        paths.setdefault(oid, {path})
+    return paths
 
 
 def check_history(root, rules):
@@ -751,7 +834,7 @@ def check_history(root, rules):
     results = []
     for ref in git(root, "for-each-ref", "--format=%(refname)").decode("utf-8", "replace").split():
         results += [("ref " + ref, message) for message in line_messages(ref, rules)]
-    names, blobs = {}, []
+    names, blobs, trees, children, roots = {}, [], {}, set(), set()
     for oid, kind, data in git_objects(root, ids):
         short = oid[:8]
         if kind == "tree":
@@ -763,32 +846,38 @@ def check_history(root, rules):
                 child = data[end + 1:end + 1 + width].hex()
                 if mode not in (b"40000", b"160000"):
                     names.setdefault(child, set()).add(name)
+                if mode != b"160000":
+                    trees.setdefault(oid, []).append((mode == b"40000", name, child))
+                    children.add(child)
                 results += [("tree " + short, "in a file name, " + m) for m in line_messages(name, rules)]
                 position = end + 1 + width
         elif kind == "blob":
             blobs.append((oid, data))
         else:  # commit or annotated tag: author, committer, tagger and message
+            if kind == "commit":
+                roots.add(data.split(b"\n", 1)[0].split()[1].decode("ascii", "replace"))
             signature = False
             for line in data.decode("utf-8", "replace").split("\n"):
                 if signature and line.startswith(" "):
                     continue
                 signature = line.startswith(("gpgsig ", "gpgsig-sha256 "))
                 results += [("%s %s" % (kind, short), m) for m in line_messages(line, rules)]
-    paths = {}
-    for line in listed.split("\n"):
-        oid, _, path = line.partition(" ")
-        if path:
-            paths[oid] = path
+    known = {oid: path for oid, _, path in (line.partition(" ") for line in listed.split("\n")) if path}
+    paths = paths_in_history(root, trees, roots | (set(trees) - children), known)
     for oid, data in blobs:
-        path = paths.get(oid) or min(names.get(oid, {"?"}))
-        if any(PurePosixPath(path).match(pattern) for pattern in rules.config["ignore"]):
-            continue
+        used = [path for path in sorted(paths.get(oid, {"?"}))
+                if not any(PurePosixPath(path).match(pattern) for pattern in rules.config["ignore"])]
+        # One path without exceptions is enough to report everything in this content.
+        plain = [path for path in used if rules.for_file(path) is rules]
+        used = plain[:1] or used
         # A blob with a second, non-code name is read with the stricter rules.
-        others = [n for n in names.get(oid, ()) if PurePosixPath(n).suffix.lower() not in CODE_EXT]
-        scan_as = others[0] if others else path
-        for _, number, message in scan_content(data, scan_as, rules):
-            where = "file %s %s" % (oid[:8], path)
-            results.append(("%s:%d" % (where, number) if number else where, message))
+        others = [n for n in sorted(names.get(oid, set()) | paths.get(oid, set()))
+                  if PurePosixPath(n).suffix.lower() not in CODE_EXT]
+        scan_as = others[0] if others else None
+        for path in used:
+            for _, number, message in scan_content(data, scan_as or path, rules.for_file(path)):
+                where = "file %s %s" % (oid[:8], path)
+                results.append(("%s:%d" % (where, number) if number else where, message))
     for where, message in dict.fromkeys(results):
         yield finding("history", where, message)
 
@@ -813,6 +902,11 @@ def load_config(path):
         if isinstance(default, list):
             good = isinstance(value, list) and all(isinstance(v, str) and v.strip() for v in value)
             wanted = "a list of non-empty strings"
+        elif isinstance(default, dict):
+            good = isinstance(value, dict) and all(
+                name.strip() and isinstance(texts, list) and all(isinstance(t, str) and t.strip() for t in texts)
+                for name, texts in value.items())
+            wanted = "an object of file path: list of non-empty strings"
         elif isinstance(default, bool):
             good, wanted = isinstance(value, bool), "true or false"
         elif isinstance(default, str):
@@ -831,7 +925,7 @@ def run_once(args, rules):
     listing = list_files(root, rules.config)
     findings = list(check_files(root, rules, listing))
     findings += check_structure(root, rules, listing)
-    findings += check_rules_kept(root, rules, args.markers, args.original)
+    findings += check_rules_kept(root, rules, listing, args.markers, args.original)
     if args.history:
         findings += check_history(root, rules)
     elif listing[3]:
@@ -847,7 +941,8 @@ def main(argv=None):
         epilog="Exit code 0: clean. 1: findings, do not publish. 2: the check could not run.")
     parser.add_argument("folder", help="the folder you are about to publish")
     parser.add_argument("--config", help="JSON file with names, blocklist and options")
-    parser.add_argument("--markers", help="file with one regular expression per line, each must match SKILL.md")
+    parser.add_argument("--markers", help="file with one regular expression per line, each must match SKILL.md "
+                                          "(any text file when require_skill is false)")
     parser.add_argument("--original", help="the private SKILL.md the copy was made from")
     parser.add_argument("--history", action="store_true", help="also scan every object in the git history")
     parser.add_argument("--runs", type=int, default=2, help="repeat the scan and require the same result (default 2)")

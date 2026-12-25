@@ -219,6 +219,71 @@ def test_3_allowed():
     clean("3 doubled backslashes match", {"a.json": json.dumps(path)}, config={"allowed": [path]})
 
 
+def test_3_one_file():
+    mail = "real.person" + AT + "corp.io"
+    config = {"allowed_in": {"docs/a.md": [mail]}}
+    clean("3 allowed_in passes in its file", {"docs/a.md": mail}, config=config)
+    clean("3 allowed_in accepts other spellings of the path", {"docs/a.md": mail},
+          config={"allowed_in": {".\\docs\\a.md": [mail]}})
+    code, report, _ = run(make({"docs/a.md": mail, "b.md": mail, "docs/docs/a.md": mail}), config=config)
+    expect("3 allowed_in opens no other file", code == 1 and len(report["findings"]) == 2 and "docs/a.md:1 email address" in
+           said(report).replace("docs/docs/", "docs/"), said(report))
+    found("3 allowed_in skips only that string", {"docs/a.md": mail + " other" + AT + "corp.io"}, "other" + AT, config=config)
+    code, report, _ = run(make(), config=config)
+    expect("3 allowed_in for a missing file is a note", code == 0 and "docs/a.md" in str(report["notes"]), report)
+    note = "TO" + "DO: keep this example"
+    clean("3 an allowed placeholder passes in its file", {"a.md": note}, config={"allowed_in": {"a.md": [note]}})
+    clean("3 an allowed placeholder may stand in a list", {"a.md": "  - " + note}, config={"allowed": [note]})
+    code_note = "TO" + "DO: run `x` first"
+    clean("3 an allowed placeholder may hold code", {"a.md": code_note}, config={"allowed": [code_note]})
+    found("3 another placeholder is still found", {"a.md": note + "\n" + "FIX" + "ME: x"}, "a.md:2 unfinished",
+          config={"allowed_in": {"a.md": [note]}})
+    if shutil.which("git"):
+        folder = repository({"a.md": mail, "b.md": mail + "\nmore\n"}, BASE / "h4")
+        text = said(run(folder, "--history", config={"allowed_in": {"a.md": [mail]}})[1])
+        expect("3 allowed_in works in the history", "b.md:1 email" in text and "a.md:1" not in text, text)
+        folder = repository({"a.md": mail, "sub/b.md": mail}, BASE / "h5")
+        (folder / "sub" / "b.md").unlink()
+        git(folder, "commit", "-qam", "remove")
+        text = said(run(folder, "--history", config={"allowed_in": {"a.md": [mail]}})[1])
+        expect("3 the same content under another name is still found", "sub/b.md:1 email" in text, text)
+        text = said(run(folder, "--history", config={"ignore": ["a.md"]})[1])
+        expect("3 ignore hides no other name of the same content", "sub/b.md:1 email" in text, text)
+        folder = repository(parent=BASE / "h7")
+        for text in ("pass" + "word: " + "S3cret" * 2, "changed"):
+            for name in ("a.py", "n.txt"):
+                (folder / name).write_text(text, encoding="utf-8")
+            if text != "changed":
+                git(folder, "add", "-A")
+        text = said(run(folder, "--history")[1])
+        expect("3 staged content is read with the stricter rules", "hard-coded secret" in text, text)
+        folder = repository({"b.md": mail}, BASE / "h6")
+        git(folder, "mv", "b.md", "a.md")
+        git(folder, "commit", "-qm", "rename")
+        text = said(run(folder, "--history", config={"allowed_in": {"a.md": [mail]}})[1])
+        expect("3 the name before a rename is still checked", "b.md:1 email" in text, text)
+        both = {"allowed_in": {"a.md": [mail], "b.md": [mail]}}
+        expect("3 an exception for both names passes", run(folder, "--history", config=both)[0] == 0)
+
+
+def test_3_not_a_skill():
+    folder = make({"README.md": "# demo\n", "docs/guide.md": "Final approval by a person. Budget 40.\n"})
+    (folder / "SKILL.md").unlink()
+    guide = {"require_skill": False}
+    markers = folder / "markers.txt"
+    markers.write_text("final approval\nnever skipped\n", encoding="utf-8")
+    code, report, _ = run(folder, "--markers", str(markers), config=guide)
+    expect("3 markers are looked up in every text file, not in the markers file itself",
+           code == 1 and len(report["findings"]) == 1 and "never skipped" in said(report), said(report))
+    markers.unlink()
+    original = BASE / "original.md"
+    original.write_text("Budget 40, limit 75", encoding="utf-8")
+    notes = str(run(folder, "--original", str(original), config=guide)[1]["notes"])
+    expect("3 numbers are looked up in every text file", "75" in notes and "40" not in notes, notes)
+    (folder / "LICENSE").unlink()
+    expect("3 a profile README needs no licence", run(folder, config=dict(guide, require_license=False))[0] == 0)
+
+
 def test_4_history():
     expect("4 --history without a repository is exit 2", run(make(), "--history")[0] == 2)
     if not shutil.which("git"):
@@ -341,6 +406,7 @@ def test_10_instructions():
 
 def test_11_config():
     bad = {"unknown key": {"nmaes": []}, "null": {"names": None}, "string for a list": {"names": "Ada"},
+           "list for allowed_in": {"allowed_in": ["a"]}, "string in allowed_in": {"allowed_in": {"a.md": "x"}},
            "string for a number": {"max_image_mb": "2"}, "empty word": {"blocklist": [""]}, "list as root": "[]",
            "broken JSON": "{", "string for a switch": {"require_skill": "no"}}
     for name, config in bad.items():
@@ -358,7 +424,8 @@ def main():
     global BASE
     BASE = Path(tempfile.mkdtemp(prefix="guard_selftest_"))
     try:
-        for test in (test_basics, test_1_secrets, test_2_report, test_3_allowed, test_4_history, test_5_every_file,
+        for test in (test_basics, test_1_secrets, test_2_report, test_3_allowed, test_3_one_file,
+                     test_3_not_a_skill, test_4_history, test_5_every_file,
                      test_6_words, test_7_paths, test_8_false_alarms, test_9_long_lines, test_10_instructions,
                      test_11_config):
             test()
